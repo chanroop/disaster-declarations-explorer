@@ -1,0 +1,132 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Disaster Declarations Explorer</title>
+<script src="{% static 'declarations/chart.umd.js' %}"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2433; --muted:#5b6478; --line:#e2e5eb; --accent:#2563eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:20px 28px; background:var(--card); border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:22px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:14px; }
+  main { padding:20px 28px; max-width:1200px; margin:0 auto; }
+  .filters { display:flex; flex-wrap:wrap; gap:12px; align-items:end; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  label { display:flex; flex-direction:column; font-size:12px; color:var(--muted); gap:4px; }
+  select, input { font-size:14px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; min-width:120px; }
+  button { font-size:14px; padding:8px 16px; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin:16px 0; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .tile .n { font-size:28px; font-weight:700; }
+  .tile .l { font-size:12px; color:var(--muted); }
+  .grid { display:grid; grid-template-columns:2fr 1fr; gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .card h2 { font-size:15px; margin:0 0 10px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  .api { font-family:ui-monospace,Menlo,monospace; font-size:12px; color:var(--muted); word-break:break-all; margin-top:8px; }
+  @media (max-width:800px) { .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Disaster Declarations Explorer</h1>
+  <p>Federal disaster declarations from FEMA's public OpenFEMA dataset, served by a Django REST API. <span id="fresh"></span></p>
+</header>
+<main>
+  <form class="filters" id="filters">
+    <label>State <select name="state"><option value="">All states</option></select></label>
+    <label>Incident type <select name="incident_type"><option value="">All types</option></select></label>
+    <label>From year <input name="year_from" type="number" value="2015" min="1953" max="2100"></label>
+    <label>To year <input name="year_to" type="number" placeholder="latest" min="1953" max="2100"></label>
+    <button type="submit">Apply</button>
+  </form>
+
+  <div class="tiles">
+    <div class="tile"><div class="n" id="t-total">–</div><div class="l">Distinct disasters</div></div>
+    <div class="tile"><div class="n" id="t-peak">–</div><div class="l">Peak year</div></div>
+    <div class="tile"><div class="n" id="t-type">–</div><div class="l">Most common incident type</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card"><h2>Disasters per year</h2><canvas id="byYear" height="140"></canvas>
+      <div class="api" id="api-url"></div></div>
+    <div class="card"><h2>Top states</h2><canvas id="byState" height="280"></canvas></div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <h2>Most recent declarations</h2>
+    <table><thead><tr><th>Date</th><th>#</th><th>State</th><th>Type</th><th>Title</th><th>Designated areas</th></tr></thead>
+    <tbody id="recent"></tbody></table>
+  </div>
+</main>
+<script>
+const form = document.getElementById("filters");
+let yearChart, stateChart;
+
+function query() {
+  const p = new URLSearchParams();
+  for (const [k, v] of new FormData(form)) if (v) p.set(k, v);
+  return p.toString();
+}
+const getJSON = url => fetch(url).then(r => r.json());
+
+async function loadOptions() {
+  const o = await getJSON("/api/options/");
+  const [st, it] = [form.state, form.incident_type];
+  o.states.forEach(s => st.add(new Option(s, s)));
+  o.incident_types.forEach(t => it.add(new Option(t, t)));
+  const h = await getJSON("/api/health/");
+  if (h.last_load && h.last_load.finished_at)
+    document.getElementById("fresh").textContent =
+      `Last loaded ${new Date(h.last_load.finished_at).toLocaleString()} (${h.rows.toLocaleString()} rows).`;
+}
+
+function bar(ctx, labels, data, horizontal) {
+  return new Chart(ctx, {
+    type: "bar",
+    data: { labels, datasets: [{ data, backgroundColor: "#2563eb", borderRadius: 3 }] },
+    options: { indexAxis: horizontal ? "y" : "x", plugins: { legend: { display: false } },
+               scales: { x: { grid: { display: !horizontal } }, y: { grid: { display: horizontal ? false : true } } } }
+  });
+}
+
+async function refresh() {
+  const q = query();
+  document.getElementById("api-url").textContent = `GET /api/summary/by-year/?${q}`;
+  const [years, states, types, recent] = await Promise.all([
+    getJSON(`/api/summary/by-year/?${q}`),
+    getJSON(`/api/summary/by-state/?${q}`),
+    getJSON(`/api/summary/by-type/?${q}`),
+    getJSON(`/api/declarations/?${q}&page_size=100`),
+  ]);
+  const total = types.reduce((a, r) => a + r.disasters, 0);
+  document.getElementById("t-total").textContent = total.toLocaleString();
+  const peak = years.reduce((a, r) => (!a || r.disasters > a.disasters ? r : a), null);
+  document.getElementById("t-peak").textContent = peak ? `${peak.year} (${peak.disasters})` : "–";
+  document.getElementById("t-type").textContent = types[0] ? types[0].incident_type : "–";
+
+  yearChart && yearChart.destroy();
+  stateChart && stateChart.destroy();
+  yearChart = bar(document.getElementById("byYear"), years.map(r => r.year), years.map(r => r.disasters), false);
+  const top = states.slice(0, 10);
+  stateChart = bar(document.getElementById("byState"), top.map(r => r.state), top.map(r => r.disasters), true);
+
+  // The API returns one row per county; group them into one row per disaster.
+  const byDisaster = new Map();
+  for (const d of recent.results || []) {
+    const g = byDisaster.get(d.disaster_number) || { ...d, areas: 0 };
+    g.areas += 1; byDisaster.set(d.disaster_number, g);
+  }
+  document.getElementById("recent").innerHTML = [...byDisaster.values()].slice(0, 10).map(d =>
+    `<tr><td>${d.declaration_date}</td><td>${d.disaster_number}</td><td>${d.state}</td>` +
+    `<td>${d.incident_type}</td><td>${d.title}</td><td>${d.areas}</td></tr>`).join("");
+}
+
+form.addEventListener("submit", e => { e.preventDefault(); refresh(); });
+loadOptions().then(refresh);
+</script>
+</body>
+</html>
