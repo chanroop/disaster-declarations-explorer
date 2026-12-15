@@ -17,7 +17,8 @@ class Command(BaseCommand):
         run = LoadRun.objects.create()
         try:
             self.stdout.write(f"Fetching declarations since {opts['since']} from OpenFEMA...")
-            objs = [Declaration(**to_model_fields(r)) for r in fetch_declarations(opts["since"])]
+            rows = {r["id"]: r for r in fetch_declarations(opts["since"])}  # drop any duplicates
+            objs = [Declaration(**to_model_fields(r)) for r in rows.values()]
             with transaction.atomic():  # swap old data for new in one step
                 Declaration.objects.all().delete()
                 Declaration.objects.bulk_create(objs, batch_size=2000)
