@@ -10,7 +10,8 @@ and summarizes them, and a dashboard charts the results.
 Requires Python 3.10+.
 
 ```bash
-cd disaster-explorer
+git clone https://github.com/chanroop/disaster-declarations-explorer.git
+cd disaster-declarations-explorer
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
