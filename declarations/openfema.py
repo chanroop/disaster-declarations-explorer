@@ -20,7 +20,7 @@ def fetch_declarations(since_year, session=None, page_size=PAGE_SIZE):
         params = {
             "$filter": f"declarationDate ge '{since_year}-01-01T00:00:00.000Z'",
             "$select": ",".join(FIELDS),
-            "$orderby": "declarationDate",
+            "$orderby": "id", #unique, so pages never overlap
             "$top": page_size,
             "$skip": skip,
         }
